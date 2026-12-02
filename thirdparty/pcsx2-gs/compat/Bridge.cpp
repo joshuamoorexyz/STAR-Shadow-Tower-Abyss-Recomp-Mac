@@ -72,16 +72,20 @@ namespace
     {
 #if defined(__aarch64__) || defined(_M_ARM64)
         uint64_t saved;
+        bool changed;
         HostFpuMode()
         {
             __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved));
             // Normal IEEE mode: round to nearest (RMode=00), no flush-to-zero (FZ=0).
             const uint64_t normal = saved & ~((0x3ull << 22) | (1ull << 24));
-            __asm__ __volatile__("msr fpcr, %0" : : "r"(normal));
+            changed = (normal != saved);
+            if (changed) [[unlikely]]
+                __asm__ __volatile__("msr fpcr, %0" : : "r"(normal));
         }
         ~HostFpuMode()
         {
-            __asm__ __volatile__("msr fpcr, %0" : : "r"(saved));
+            if (changed) [[unlikely]]
+                __asm__ __volatile__("msr fpcr, %0" : : "r"(saved));
         }
 #else
         unsigned saved;

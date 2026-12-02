@@ -865,6 +865,9 @@ int main(int argc, char *argv[])
     }
     setDefaultEnv("PS2X_PCSX2_PRECISE_DEPTH", "0");
     setDefaultEnv("PS2X_PCSX2_PERSPECTIVE_SHADING", "0");
+#if defined(__APPLE__)
+    setDefaultEnv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1");
+#endif
     GSThreadedBackend::SetEnabledByDefault(true);
     GSThreadedBackend::SetGpuByDefault(true);
     GSGpuBackend::SetAsyncPresentDefault(true);

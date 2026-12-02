@@ -49,7 +49,9 @@ elseif(APPLE)
         target_compile_definitions(pcsx2_flags INTERFACE _M_X86=1)
         target_compile_options(pcsx2_flags INTERFACE -msse4.1)
     endif()
-    target_compile_options(pcsx2_flags INTERFACE -fno-strict-aliasing -w)
+    target_compile_options(pcsx2_flags INTERFACE
+        -fno-strict-aliasing -w
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O3>)
     target_include_directories(pcsx2_flags INTERFACE
         "${P}" "${P}/pcsx2" "${CMAKE_CURRENT_SOURCE_DIR}/compat"
         "${P}/3rdparty/fmt/include" "${P}/3rdparty/imgui/include" "${P}/3rdparty/xbyak"

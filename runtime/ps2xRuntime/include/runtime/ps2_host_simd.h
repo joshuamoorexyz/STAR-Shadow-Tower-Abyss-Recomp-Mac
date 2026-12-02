@@ -43,7 +43,7 @@ namespace ps2x::fpu
 #if defined(__aarch64__) || defined(_M_ARM64)
         uint64_t fpcr = 0;
         __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
-        fpcr &= ~((0x3ull << 22) | (1ull << 24));
+        uint64_t new_fpcr = fpcr & ~((0x3ull << 22) | (1ull << 24));
         const unsigned rc = (csr >> 13) & 0x3u;
         uint64_t rmode = 0;
         switch (rc)
@@ -53,10 +53,11 @@ namespace ps2x::fpu
         case 3u: rmode = 3ull; break; // MXCSR RZ -> FPCR RZ
         default: rmode = 0ull; break; // RN
         }
-        fpcr |= (rmode << 22);
+        new_fpcr |= (rmode << 22);
         if ((csr & 0x8040u) != 0u)
-            fpcr |= (1ull << 24); // FZ (flushes both inputs and outputs on AArch64)
-        __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+            new_fpcr |= (1ull << 24); // FZ (flushes both inputs and outputs on AArch64)
+        if (new_fpcr != fpcr)
+            __asm__ __volatile__("msr fpcr, %0" : : "r"(new_fpcr));
 #else
         _mm_setcsr(csr);
 #endif

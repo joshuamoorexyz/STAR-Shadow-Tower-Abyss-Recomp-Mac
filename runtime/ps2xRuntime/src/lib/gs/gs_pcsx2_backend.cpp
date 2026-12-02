@@ -1034,7 +1034,13 @@ bool GSPcsx2Backend::EnsureOpen()
     params.scale = static_cast<float>(std::clamp(envInt("PS2X_GS_SCALE", 1), 1, 8));
     params.resources = resources.c_str();
     params.cache = cache.c_str();
+#if defined(__APPLE__)
+    // MoltenVK only exposes FIFO and IMMEDIATE (no MAILBOX); CoreAnimation composits Metal layers tear-free,
+    // so IMMEDIATE (0) avoids 16+ ms blocking VSync waits on the GS thread unless explicitly requested.
+    params.vsync = static_cast<uint32_t>(std::clamp(envInt("PS2X_PCSX2_VSYNC", 0), 0, 2));
+#else
     params.vsync = static_cast<uint32_t>(std::clamp(envInt("PS2X_PCSX2_VSYNC", 2), 0, 2)); // mailbox: no tearing, no wait
+#endif
     params.stretch = envInt("PS2X_PCSX2_STRETCH", 0) != 0 ? 1u : 0u;
     // Image options (pcsx2gs_api.h): PS2X_PCSX2_<KEY> -> key=value. FXAA is on unless PS2X_PCSX2_FXAA=0.
     static constexpr struct

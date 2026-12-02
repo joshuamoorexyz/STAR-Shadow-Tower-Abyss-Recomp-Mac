@@ -39,6 +39,10 @@ function(EnableFastReleaseMode TargetName)
                 >
             )
         endif()
+    elseif(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${TargetName} PRIVATE
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O3>
+        )
     endif()
 
     if(IPO_SUPPORTED)
