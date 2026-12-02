@@ -1,14 +1,23 @@
 # Building STAR from source
 
-Windows only for now.
+Windows and macOS (Apple Silicon / arm64).
 
 ## What you need
 
+### Windows
 - **Visual Studio 2022 Build Tools** (or Visual Studio 2022) with the "Desktop development with C++" workload,
   which brings MSVC, CMake and Ninja.
 - **Python 3.**
 - **Git** and an internet connection: the first configure downloads the libraries listed in
   `docs/licenses/README.md`.
+
+### macOS
+- **Xcode Command Line Tools** (or Xcode) with Apple Clang.
+- **Homebrew** packages: `brew install cmake ninja molten-vk pkg-config`
+- **Python 3.**
+- **Git** and an internet connection for the first configure.
+
+### Disc image
 - **Your own disc image** of Shadow Tower Abyss (SLPS-25217) with the 2011 English fan translation patch applied.
   The repository holds no game code or data: the game's program is recompiled from your disc.
 - About 10 GB of free disk space.
@@ -49,9 +58,11 @@ Run these from the repository's folder.
    Skipping this leaves a third of the microcode interpreted: the game works but is slower, and its log says
    `[vu1-aot] ... the rest interpreted`.
 
-4. The program is in `build\bin`: `STAR.exe`, `pcsx2gs.dll`, `SDL3.dll`, `shaderc_shared.dll` and `resources\`.
-   Copy `STAR settings.ini` next to it, or let the launcher create one. `Start-STAR.cmd` in the repository's
-   folder starts it with a log.
+4. On Windows, the program is in `build\bin`: `STAR.exe`, `pcsx2gs.dll`, `SDL3.dll`, `shaderc_shared.dll` and `resources\`.
+   On macOS, the program is in `build/bin`: `STAR`, `libpcsx2gs.dylib`, `libSDL3.0.dylib`, `libshaderc_shared.1.dylib`, `libMoltenVK.dylib` and `resources/`.
+   Copy `STAR settings.ini` next to it, or let the launcher create one. On Windows, `Start-STAR.cmd` in the repository's
+   folder starts it with a log; on macOS, run `./build/bin/STAR`, or bundle/install `/Applications/STAR.app` via
+   `python3 -I tools/make_mac_app.py --install`.
 
 `boot` is also the way to check any build without a window: it runs hidden for the given time and prints the end
 of its log. Exit code 124 means it was still running when the time was up, which is the good outcome.

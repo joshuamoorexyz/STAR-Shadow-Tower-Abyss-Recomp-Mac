@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 GSBandPool::GSBandPool(unsigned workers)
 {
@@ -63,7 +63,7 @@ void GSBandPool::WorkerLoop()
             seen = m_generation;
             ++m_active;
         }
-        _mm_setcsr(m_mxcsr);
+        ps2x::fpu::setCsr(m_mxcsr);
         Consume();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -87,7 +87,7 @@ void GSBandPool::Run(unsigned bands, const std::function<void(unsigned)> &work)
                     { return m_active == 0u; });
         m_work = &work;
         m_bands = bands;
-        m_mxcsr = _mm_getcsr();
+        m_mxcsr = ps2x::fpu::getCsr();
         m_finished = 0u;
         m_next.store(0u, std::memory_order_relaxed);
         ++m_generation;

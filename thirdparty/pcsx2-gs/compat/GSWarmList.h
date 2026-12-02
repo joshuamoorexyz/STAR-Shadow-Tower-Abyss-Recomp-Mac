@@ -30,6 +30,8 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
 #endif
 
 namespace GSWarm
@@ -68,6 +70,8 @@ namespace GSWarm
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 #elif defined(__linux__)
 		setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
+#elif defined(__APPLE__)
+		pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
 #endif
 	}
 

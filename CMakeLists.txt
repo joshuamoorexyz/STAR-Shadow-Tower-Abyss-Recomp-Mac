@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.21)
 # STAR: Shadow Tower Abyss (SLPS-25217, English-patched) native PC port by static recompilation.
 # Modelled on God Hand: Rearmed's top-level CMakeLists.txt (upstream\God-Hand-Rearmed, v0.6.9.5 c329b9c).
 project(STAR LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,8 +49,8 @@ add_subdirectory(src)
 # (PS2X_GS_RENDERER=native keeps the runtime's own GS; it is also the fallback when the DLL is missing). From God Hand:
 # Rearmed's thirdparty/ (PCSX2 2954ebe + later GS fixes; thirdparty/README.md), with Shadow Tower Abyss's serial and no
 # game fixes (thirdparty/pcsx2-gs/compat/Bridge.cpp).
-option(STAR_PCSX2_GS "Build PCSX2's GS (pcsx2gs.dll)" ON)
-if(STAR_PCSX2_GS AND WIN32)
+option(STAR_PCSX2_GS "Build PCSX2's GS (pcsx2gs)" ON)
+if(STAR_PCSX2_GS AND (WIN32 OR APPLE))
     add_subdirectory(thirdparty/pcsx2-gs EXCLUDE_FROM_ALL)
     if(TARGET star) # (not in a first configure, before the game code is recompiled: src/CMakeLists.txt)
         add_dependencies(star pcsx2gs)

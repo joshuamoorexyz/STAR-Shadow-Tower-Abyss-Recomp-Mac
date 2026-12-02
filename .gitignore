@@ -17,9 +17,10 @@ ghidra/
 upstream/
 build/
 
-# Python / editor clutter
+# Python / editor / macOS clutter
 __pycache__/
 *.pyc
 .vs/
 .vscode/
+.DS_Store
 previews/

@@ -26,10 +26,13 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
-#elif defined(__linux__) && __has_include("pcsx2gs_api.h")
+#elif (defined(__linux__) || defined(__APPLE__)) && __has_include("pcsx2gs_api.h")
 #include "pcsx2gs_api.h"
 #define PS2X_HAS_PCSX2_GS 1
 #include <dlfcn.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 // The calling convention of the library's functions is the platform's default (__cdecl is Windows' name for it).
 #ifndef __cdecl
 #define __cdecl
@@ -39,7 +42,7 @@
 #if PS2X_HAS_PCSX2_GS
 static_assert(sizeof(GSVSyncRegs) == sizeof(Pcsx2GsPrivRegs), "GSVSyncRegs must match Pcsx2GsPrivRegs");
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 // The game window is raylib's GLFW window, built into raylib (no GLFW headers on the include path): the few functions
 // used here, declared as GLFW does. glfwGetX11Window is weak: a GLFW built without X11 leaves it null.
 extern "C"
@@ -50,6 +53,15 @@ extern "C"
     void glfwGetFramebufferSize(GLFWwindow *window, int *width, int *height);
     unsigned long glfwGetX11Window(GLFWwindow *window) __attribute__((weak));
     bool IsWindowReady(void); // raylib
+}
+#elif defined(__APPLE__)
+namespace ps2x::gs::macos
+{
+    void *createChildView(void *nsWindowPtr, uint32_t &width, uint32_t &height);
+    void resizeChildView(void *nsViewPtr, void *nsWindowPtr, uint32_t &width, uint32_t &height);
+    void setChildViewHidden(void *nsViewPtr, bool hidden);
+    void lowerChildView(void *nsViewPtr, void *nsWindowPtr);
+    void destroyChildView(void *nsViewPtr);
 }
 #endif
 
@@ -113,6 +125,17 @@ namespace
         wchar_t path[MAX_PATH] = {};
         const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
         return length ? std::filesystem::path(path).parent_path() : std::filesystem::current_path();
+#elif defined(__APPLE__)
+        uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);
+        std::string buf(size ? size : 1024u, '\0');
+        if (size > 0 && _NSGetExecutablePath(buf.data(), &size) == 0)
+        {
+            std::error_code ec;
+            const std::filesystem::path resolved = std::filesystem::weakly_canonical(std::filesystem::path(buf.c_str()), ec);
+            return (ec ? std::filesystem::path(buf.c_str()) : resolved).parent_path();
+        }
+        return std::filesystem::current_path();
 #else
         std::error_code ec;
         const std::filesystem::path path = std::filesystem::read_symlink("/proc/self/exe", ec);
@@ -244,7 +267,7 @@ namespace
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
     }
-#else
+#elif defined(__linux__)
     // Xlib, opened at run time (GLFW opens it the same way, so GHR has no link to libX11): the calls the child window
     // needs, with Xlib's own types reduced to what they are (a Display pointer, XIDs as unsigned long).
     struct X11
@@ -452,7 +475,7 @@ void GSPcsx2Backend::WriteFrameTime(std::chrono::steady_clock::time_point presen
     m_gifBytesAtPresent = m_gifBytes;
 }
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 namespace
 {
     void(__cdecl *g_setDisplay)(void *) = nullptr; // pcsx2gs_set_display (Linux)
@@ -483,6 +506,19 @@ void GSPcsx2Backend::BeforeHostWindow()
     if (rendererWanted() && hasX11Display())
         glfwInitHint(kGlfwPlatform, kGlfwPlatformX11);
 }
+#elif defined(__APPLE__)
+namespace
+{
+    bool rendererWanted()
+    {
+        const char *value = std::getenv("PS2X_GS_RENDERER");
+        std::string name = (value && *value) ? value : "pcsx2";
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name == "pcsx2";
+    }
+}
+
+void GSPcsx2Backend::BeforeHostWindow() {}
 #else
 void GSPcsx2Backend::BeforeHostWindow() {}
 #endif
@@ -498,6 +534,18 @@ bool GSPcsx2Backend::Requested()
         std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (name != "pcsx2")
             return false;
+#elif defined(__APPLE__)
+        if (!rendererWanted())
+            return false;
+        const std::filesystem::path library = exeDirectory() / "libpcsx2gs.dylib";
+        void *module = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!module)
+        {
+            std::fprintf(stderr, "[gs] PS2X_GS_RENDERER=pcsx2 but %s did not load (%s); using the built-in GS\n",
+                         library.c_str(), dlerror());
+            return false;
+        }
+        const auto GetProcAddress = [](void *handle, const char *name) { return dlsym(handle, name); };
 #else
         if (!rendererWanted())
             return false;
@@ -544,11 +592,14 @@ bool GSPcsx2Backend::Requested()
         g_setApi = reinterpret_cast<int(__cdecl *)(const char *, void *, uint32_t, uint32_t)>(GetProcAddress(module, "pcsx2gs_set_api"));
         if (!g_api)
         {
-            std::fprintf(stderr, "[gs] pcsx2gs.dll has no matching pcsx2gs_get_api (version %u); using the built-in GS\n",
+            std::fprintf(stderr, "[gs] pcsx2gs has no matching pcsx2gs_get_api (version %u); using the built-in GS\n",
                          PCSX2GS_API_VERSION);
             return false;
         }
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+        std::fprintf(stderr, "[gs] renderer: PCSX2 GS (libpcsx2gs.dylib, Vulkan via MoltenVK)\n");
+        return true;
+#elif !defined(_WIN32)
         if (!g_setDisplay)
         {
             g_api = nullptr;
@@ -557,16 +608,25 @@ bool GSPcsx2Backend::Requested()
         }
         std::fprintf(stderr, "[gs] renderer: PCSX2 GS (libpcsx2gs.so, Vulkan on X11)\n");
         return true;
-#endif
+#else
         std::fprintf(stderr, "[gs] renderer: PCSX2 GS (pcsx2gs.dll)\n");
         return true;
+#endif
     }();
     return requested;
 }
 
 namespace
 {
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+    NativeWindow makeChild(uint32_t &width, uint32_t &height)
+    {
+        void *child = ps2x::gs::macos::createChildView(g_parent, width, height);
+        if (!child)
+            std::fprintf(stderr, "[gs] PCSX2 GS: macOS child NSView creation failed\n");
+        return child;
+    }
+#elif !defined(_WIN32)
     // The game window's size in pixels (its framebuffer: what the child covers).
     void parentSize(uint32_t &width, uint32_t &height)
     {
@@ -637,6 +697,8 @@ void GSPcsx2Backend::AttachHostWindow(void *parentHwnd)
     g_parent = static_cast<HWND>(parentHwnd);
     // The game window must not paint over its child (GLFW already sets WS_CLIPCHILDREN; made sure here).
     SetWindowLongPtrW(g_parent, GWL_STYLE, GetWindowLongPtrW(g_parent, GWL_STYLE) | WS_CLIPCHILDREN);
+#elif defined(__APPLE__)
+    g_parent = parentHwnd;
 #else
     // The GLFW window (raylib's GetWindowHandle on Linux). Its platform was checked by Requested() only if it already
     // existed then; checked here again.
@@ -672,6 +734,8 @@ namespace
                 continue;
 #if defined(_WIN32)
             ShowWindow(window, hidden ? SW_HIDE : SW_SHOWNA);
+#elif defined(__APPLE__)
+            ps2x::gs::macos::setChildViewHidden(window, hidden);
 #else
             if (hidden)
                 g_x11.XUnmapWindow(g_x11.window, g_x11.id(window));
@@ -679,7 +743,7 @@ namespace
                 g_x11.XMapWindow(g_x11.window, g_x11.id(window));
 #endif
         }
-#if !defined(_WIN32)
+#if defined(__linux__)
         g_x11.XSync(g_x11.window, 0);
 #endif
     }
@@ -728,6 +792,10 @@ void GSPcsx2Backend::HostTick()
             SetWindowPos(g_newChild, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if (g_childHidden)
                 ShowWindow(g_newChild, SW_HIDE);
+#elif defined(__APPLE__)
+            ps2x::gs::macos::lowerChildView(g_newChild, g_parent);
+            if (g_childHidden)
+                ps2x::gs::macos::setChildViewHidden(g_newChild, true);
 #else
             g_x11.XLowerWindow(g_x11.window, g_x11.id(g_newChild));
             if (g_childHidden)
@@ -744,7 +812,12 @@ void GSPcsx2Backend::HostTick()
     }
     else if (g_apiStep.load(std::memory_order_acquire) == ApiStep::Swap)
     {
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+        const auto DestroyWindow = [](NativeWindow window)
+        {
+            ps2x::gs::macos::destroyChildView(window);
+        };
+#elif !defined(_WIN32)
         const auto DestroyWindow = [](NativeWindow window)
         {
             g_x11.XDestroyWindow(g_x11.window, g_x11.id(window));
@@ -762,7 +835,17 @@ void GSPcsx2Backend::HostTick()
         g_newChild = nullptr;
         g_apiStep.store(ApiStep::Idle, std::memory_order_release);
     }
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+    uint32_t width = 0u, height = 0u;
+    ps2x::gs::macos::resizeChildView(g_child, g_parent, width, height);
+    if (g_newChild)
+        ps2x::gs::macos::resizeChildView(g_newChild, g_parent, width, height);
+    if (width != g_clientWidth.load(std::memory_order_relaxed) || height != g_clientHeight.load(std::memory_order_relaxed))
+    {
+        g_clientWidth.store(width, std::memory_order_relaxed);
+        g_clientHeight.store(height, std::memory_order_relaxed);
+    }
+#elif !defined(_WIN32)
     uint32_t width = 0u, height = 0u;
     parentSize(width, height);
     if (width == g_clientWidth.load(std::memory_order_relaxed) && height == g_clientHeight.load(std::memory_order_relaxed))

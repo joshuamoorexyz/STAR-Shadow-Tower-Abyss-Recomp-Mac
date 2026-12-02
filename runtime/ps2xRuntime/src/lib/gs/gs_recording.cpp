@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <type_traits>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 namespace
 {
@@ -274,7 +274,7 @@ namespace GSRecording
             uint32_t csr = 0u;
             if (!readPod(data, size, offset, csr))
                 return fail("short mxcsr record");
-            _mm_setcsr(csr);
+            ps2x::fpu::setCsr(csr);
             break;
         }
         default:
@@ -372,7 +372,7 @@ bool GSRecordingBackend::Recording()
         }
         WriteCheckpoint(GSRecording::Op::Field, tick);
     }
-    const uint32_t csr = _mm_getcsr();
+    const uint32_t csr = ps2x::fpu::getCsr();
     if (csr != m_lastMxcsr)
     {
         m_lastMxcsr = csr;

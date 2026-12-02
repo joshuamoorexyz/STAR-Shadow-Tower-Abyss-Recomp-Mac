@@ -18,7 +18,7 @@
 #include <string>
 #include <thread>
 #include <algorithm>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 void ps2xGsReleaseStall();
 bool ps2xGsStallNeedsRelease();
@@ -233,7 +233,7 @@ namespace ps2x::asyncvif
                     helper.task = false;
                 }
                 const auto t0 = std::chrono::steady_clock::now();
-                _mm_setcsr(helper.mxcsr);
+                ps2x::fpu::setCsr(helper.mxcsr);
                 t_fbrst = helper.fbrst;
                 t_runSerial = s_runSerial.fetch_add(1u, std::memory_order_relaxed) + 1u;
                 helper.setup.load();
@@ -333,7 +333,7 @@ namespace ps2x::asyncvif
                 traceEvent('g', static_cast<uint32_t>(chunk.packets.size()));
                 for (const GifPacketRef &packet : chunk.packets)
                 {
-                    _mm_setcsr(packet.mxcsr);
+                    ps2x::fpu::setCsr(packet.mxcsr);
                     g_gsTracePath = packet.path;
                     if (s_gifProcessor)
                         s_gifProcessor(chunk.data.data() + packet.offset, packet.size);
@@ -392,7 +392,7 @@ namespace ps2x::asyncvif
                 const Clock::time_point jobStart = Clock::now();
                 s_jobStartNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(jobStart.time_since_epoch()).count(), std::memory_order_relaxed);
                 traceEvent('S');
-                _mm_setcsr(job.mxcsr);
+                ps2x::fpu::setCsr(job.mxcsr);
                 t_fbrst = job.fbrst;
                 PS2Memory &memory = *worker.memory;
                 // STAR 2026-11-23: PS2X_VIF_DUMP=<tick>:<file> writes the items of that vsync tick as they are
@@ -1136,7 +1136,7 @@ namespace ps2x::asyncvif
             GifPacketRef packet;
             packet.offset = static_cast<uint32_t>(sink->data.size());
             packet.size = sizeBytes;
-            packet.mxcsr = _mm_getcsr();
+            packet.mxcsr = ps2x::fpu::getCsr();
             packet.path = g_gsTracePath;
             sink->data.insert(sink->data.end(), data, data + sizeBytes);
             sink->packets.push_back(packet);
@@ -1152,7 +1152,7 @@ namespace ps2x::asyncvif
         GifPacketRef packet;
         packet.offset = static_cast<uint32_t>(chunk.data.size());
         packet.size = sizeBytes;
-        packet.mxcsr = _mm_getcsr();
+        packet.mxcsr = ps2x::fpu::getCsr();
         packet.path = g_gsTracePath;
         if (chunk.data.capacity() < kGifChunkBytes)
             chunk.data.reserve(kGifChunkBytes);
@@ -1214,7 +1214,7 @@ namespace ps2x::asyncvif
             return;
         Job job;
         job.items = std::move(items);
-        job.mxcsr = _mm_getcsr();
+        job.mxcsr = ps2x::fpu::getCsr();
         for (const Item &item : job.items)
             if (item.kind == ItemKind::Vif1 && item.data.size() >= 4096u)
             {

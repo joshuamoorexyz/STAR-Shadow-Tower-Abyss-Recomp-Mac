@@ -42,6 +42,12 @@ target_link_libraries(star_game_code PUBLIC star_game_code_huge)
 target_include_directories(star_game_code PUBLIC "${STAR_GENERATED_DIR}")
 target_link_libraries(star_game_code PUBLIC ps2_runtime)
 set_target_properties(star_game_code PROPERTIES UNITY_BUILD OFF)
+if(APPLE)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(CMAKE_CXX_ARCHIVE_CREATE "\"${Python3_EXECUTABLE}\" -I \"${CMAKE_SOURCE_DIR}/tools/mac_archive.py\" <TARGET> <OBJECTS>")
+    set(CMAKE_CXX_ARCHIVE_APPEND "\"${CMAKE_AR}\" q <TARGET> <OBJECTS>")
+    set(CMAKE_CXX_ARCHIVE_FINISH "")
+endif()
 target_precompile_headers(star_game_code PRIVATE
     "${STAR_RUNTIME_INCLUDE}/ps2_runtime_macros.h"
     "${STAR_RUNTIME_INCLUDE}/ps2_runtime.h"
@@ -57,6 +63,11 @@ if(MSVC)
     # The function table's initializer runs once at start-up: no optimizer, no precompiled header.
     set_source_files_properties("${STAR_GENERATED_DIR}/register_functions.cpp" PROPERTIES
         COMPILE_OPTIONS "/Od" SKIP_PRECOMPILE_HEADERS ON)
+else()
+    target_compile_options(star_game_code_huge PRIVATE -w -ffp-contract=off)
+    target_compile_options(star_game_code PRIVATE -w -ffp-contract=off)
+    set_source_files_properties("${STAR_GENERATED_DIR}/register_functions.cpp" PROPERTIES
+        COMPILE_OPTIONS "-O0" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 add_executable(star main.cpp star/sha256.cpp star/host_sampler.cpp star/game_fixes.cpp star/window_watch.cpp star/frame_double.cpp star/settings_menu.cpp star/debug_menu.cpp star/shadow_volumes.cpp star/options.cpp star/bindings.cpp star/pad_map.cpp star/play_log.cpp star/wide_hud.cpp)
@@ -64,11 +75,16 @@ set_target_properties(star PROPERTIES OUTPUT_NAME STAR RUNTIME_OUTPUT_DIRECTORY 
 target_link_libraries(star PRIVATE star_game_code ps2_runtime)
 # The launcher (star/launcher.cpp): ImGui on the game's raylib window, as the runtime's F12 debugger (PS2X_ENABLE_DEBUG_UI).
 if(TARGET rlImGui)
-    target_sources(star PRIVATE star/launcher.cpp star/launcher_win32.cpp)
+    target_sources(star PRIVATE star/launcher.cpp star/update.cpp)
+    if(APPLE)
+        target_sources(star PRIVATE star/launcher_macos.mm star/update_macos.mm)
+        set_source_files_properties(star/launcher_macos.mm star/update_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(star PRIVATE "-framework Cocoa" "-framework UniformTypeIdentifiers")
+    else()
+        target_sources(star PRIVATE star/launcher_win32.cpp star/update_win32.cpp)
+    endif()
     target_link_libraries(star PRIVATE rlImGui)
-    # The launcher's update (star/update.cpp): WinHTTP for the one request, and inflate (tinfl) from the miniz that
-    # the runtime's libchdr brings along, to unpack the release zip.
-    target_sources(star PRIVATE star/update.cpp star/update_win32.cpp)
+    # The launcher's update (star/update.cpp): inflate (tinfl) from the miniz that the runtime's libchdr brings along.
     target_link_libraries(star PRIVATE miniz)
     target_include_directories(star PRIVATE "$<TARGET_PROPERTY:miniz,SOURCE_DIR>")
     if(WIN32)
@@ -95,6 +111,11 @@ if(MSVC)
     target_link_options(star PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/SUBSYSTEM:WINDOWS>
                                      $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/ENTRY:mainCRTStartup>)
     target_link_libraries(star PRIVATE dbghelp winmm)
+elseif(APPLE)
+    target_compile_options(star PRIVATE -ffp-contract=off)
+    target_link_options(star PRIVATE -Wl,-stack_size,0x1000000)
+    target_link_libraries(star PRIVATE "-framework CoreGraphics")
+    set_target_properties(star PROPERTIES BUILD_RPATH "@executable_path" INSTALL_RPATH "@executable_path")
 endif()
 
 # VU1 microcode compiled ahead of time (tools/build.py vu: the uploads captured with PS2X_VU1_CAPTURE and found in the
@@ -109,6 +130,8 @@ if(STAR_VU1_SOURCES)
     target_compile_definitions(star PRIVATE STAR_HAS_VU1_PROGRAMS=1)
     if(MSVC)
         target_compile_options(star_vu1_code PRIVATE /bigobj /fp:precise /W0 /MP /d2OptimizeHugeFunctions $<$<CONFIG:RelWithDebInfo>:/Ob2>)
+    else()
+        target_compile_options(star_vu1_code PRIVATE -w -ffp-contract=off)
     endif()
 endif()
 

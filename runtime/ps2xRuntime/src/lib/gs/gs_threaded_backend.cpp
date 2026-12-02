@@ -20,7 +20,7 @@
 #include <mutex>
 #include <tuple>
 #include <vector>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 namespace
 {
@@ -183,7 +183,7 @@ void GSThreadedBackend::SetGpuByDefault(bool enabled)
 void GSThreadedBackend::Enqueue(Op op, const void *payload, uint32_t size)
 {
     std::lock_guard<std::mutex> lock(m_producerMutex);
-    const uint32_t csr = _mm_getcsr();
+    const uint32_t csr = ps2x::fpu::getCsr();
     if (csr != m_lastMxcsr)
     {
         m_lastMxcsr = csr;
@@ -466,7 +466,7 @@ void GSThreadedBackend::Execute(const std::vector<uint8_t> &chunk, GSPrimitiveBa
         switch (op)
         {
         case Op::Mxcsr:
-            _mm_setcsr(readAt<uint32_t>(payload));
+            ps2x::fpu::setCsr(readAt<uint32_t>(payload));
             break;
         case Op::Submit:
             if (!discardDraws())

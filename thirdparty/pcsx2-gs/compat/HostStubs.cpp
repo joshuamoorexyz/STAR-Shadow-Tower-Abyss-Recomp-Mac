@@ -30,6 +30,7 @@
 #include "R5900.h"
 #include "VMManager.h"
 #include "common/CrashHandler.h"
+#include "common/HostSys.h"
 #include "common/Image.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::RegisterUserTexture (the screen's images)
@@ -43,6 +44,14 @@
 #include <filesystem>
 #include <cstdio>
 #include <mutex>
+
+namespace PageFaultHandler
+{
+    HandlerResult HandlePageFault(void*, void*, bool)
+    {
+        return HandlerResult::ExecuteNextHandler;
+    }
+}
 #include <string>
 
 #ifdef _WIN32

@@ -107,7 +107,7 @@ else()
     option(PS2X_ENABLE_SDL_INPUT "Read controllers through SDL3" ON)
     # Linux desktop too (the Steam Deck included): libSDL3.so.0 next to GHR (its RPATH is $ORIGIN, src/CMakeLists.txt).
     # SDL3 opens udev, hidapi's hidraw and evdev itself at run time, so nothing more is linked.
-    if(PS2X_ENABLE_SDL_INPUT AND (WIN32 OR (UNIX AND NOT APPLE AND NOT PS2X_IS_ANDROID)))
+    if(PS2X_ENABLE_SDL_INPUT AND (WIN32 OR (UNIX AND NOT PS2X_IS_ANDROID)))
         set(SDL_SHARED ON CACHE BOOL "" FORCE)
         set(SDL_STATIC OFF CACHE BOOL "" FORCE)
         set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
@@ -119,10 +119,12 @@ else()
         endforeach()
         if(NOT WIN32)
             # Only SDL_INIT_GAMEPAD is used (ps2_host_gamepads.cpp); the window is raylib's. Without its video
-            # subsystem SDL3 needs none of X11 / Wayland, and it keeps the joystick, gamepad, haptic, hidapi and
-            # events pieces the controllers use. Windows keeps its video subsystem as before.
+            # subsystem SDL3 needs none of X11 / Wayland / Cocoa video, and it keeps the joystick, gamepad, haptic,
+            # hidapi and events pieces the controllers use. Windows keeps its video subsystem as before.
             set(SDL_VIDEO OFF CACHE BOOL "" FORCE)
-            set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
+            if(NOT APPLE)
+                set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
+            endif()
         endif()
         FetchContent_Declare(
             SDL3
@@ -133,7 +135,10 @@ else()
         FetchContent_MakeAvailable(SDL3)
         set_target_properties(SDL3-shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
         if(NOT WIN32)
-            set_target_properties(SDL3-shared PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin") # a .so is a LIBRARY output
+            set_target_properties(SDL3-shared PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin") # a .so / .dylib is a LIBRARY output
+        endif()
+        if(APPLE)
+            set_target_properties(SDL3-shared PROPERTIES BUILD_RPATH "@loader_path" INSTALL_RPATH "@loader_path")
         endif()
     endif()
 
@@ -611,6 +616,9 @@ target_link_libraries(ps2EntryRunner
     PRIVATE
     ps2_runtime
 )
+if(APPLE)
+    set_target_properties(ps2EntryRunner PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
+endif()
 
 if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
     target_sources(ps2EntryRunner PRIVATE
@@ -656,6 +664,23 @@ endif()
 
 if(WIN32)
     target_link_libraries(ps2_runtime PRIVATE opengl32 gdi32)
+elseif(APPLE)
+    target_sources(ps2_runtime PRIVATE
+        src/lib/gs/gs_pcsx2_macos.mm
+        src/lib/Kernel/host_keep_awake_macos.cpp
+    )
+    set_source_files_properties(src/lib/gs/gs_pcsx2_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(ps2_runtime PRIVATE
+        "-framework Cocoa"
+        "-framework QuartzCore"
+        "-framework IOKit"
+        "-framework CoreFoundation"
+    )
+endif()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$" AND DEFINED sse2neon_SOURCE_DIR)
+    target_compile_definitions(ps2_runtime PUBLIC USE_SSE2NEON=1)
+    target_include_directories(ps2_runtime PUBLIC "${sse2neon_SOURCE_DIR}")
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")

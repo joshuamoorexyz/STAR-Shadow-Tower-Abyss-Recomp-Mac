@@ -10,8 +10,7 @@
 #include <cstring>
 #include <random>
 #include <string>
-#include <xmmintrin.h>
-#include <pmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 struct Vu0CorpusEntry
 {
@@ -118,7 +117,7 @@ int main(int argc, char **argv)
     PS2Runtime *runtime = nullptr;
     uint8_t *rdram = mem.getRDRAM();
 
-    const unsigned defaultCsr = _mm_getcsr();
+    const unsigned defaultCsr = ps2x::fpu::getCsr();
     const unsigned gameCsr = (defaultCsr & ~0x6000u) | 0x6000u | 0x8040u;
 
     int badOps = 0;
@@ -175,9 +174,9 @@ int main(int argc, char **argv)
             float accBefore[4];
             _mm_storeu_ps(accBefore, ctx.vu0_acc);
 
-            _mm_setcsr(gameCsr);
+            ps2x::fpu::setCsr(gameCsr);
             entry.fn(rdram, &ctx, runtime);
-            _mm_setcsr(defaultCsr);
+            ps2x::fpu::setCsr(defaultCsr);
 
             auto put = [&](uint32_t pc, uint32_t lo, uint32_t up) {
                 mem.write64(PS2_VU1_CODE_BASE + pc, static_cast<uint64_t>(lo) | (static_cast<uint64_t>(up) << 32));

@@ -7,14 +7,14 @@
 #include <cstring>
 #include <filesystem>
 #include <sstream>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 namespace
 {
     struct MxcsrScope
     {
-        unsigned saved = _mm_getcsr();
-        ~MxcsrScope() { _mm_setcsr(saved); }
+        unsigned saved = ps2x::fpu::getCsr();
+        ~MxcsrScope() { ps2x::fpu::setCsr(saved); }
     };
 
     bool sameTransfer(const GSTransferCommand &a, const GSTransferCommand &b)

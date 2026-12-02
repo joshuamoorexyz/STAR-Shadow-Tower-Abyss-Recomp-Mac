@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+IS_WIN = sys.platform == "win32"
+EXE_SUFFIX = ".exe" if IS_WIN else ""
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 BIN = BUILD / "bin"
@@ -23,7 +25,7 @@ GENERATED = ROOT / "generated"
 STAGING = BUILD / "generated_staging"
 TOML = ROOT / "recomp" / "sta.toml"
 VSENV = ROOT / "tools" / "win" / "vsenv.cmd"
-RECOMP = BUILD / "runtime" / "ps2xRecomp" / "ps2_recomp.exe"
+RECOMP = BUILD / "runtime" / "ps2xRecomp" / ("ps2_recomp" + EXE_SUFFIX)
 JOBS = os.environ.get("STAR_JOBS", str(os.cpu_count() or 8))
 
 
@@ -40,8 +42,12 @@ def find_vsroot():
     return None
 
 
-def in_vs(*args):
-    """Runs a command inside the Visual Studio x64 environment; returns its exit code."""
+def run_tool(*args):
+    """Runs a build command (inside the VS environment on Windows, directly on macOS/Linux)."""
+    if not IS_WIN:
+        cmd = [str(a) for a in args]
+        print("+", " ".join(cmd), flush=True)
+        return subprocess.run(cmd).returncode
     env = dict(os.environ)
     vsroot = find_vsroot()
     if not vsroot:
@@ -67,13 +73,13 @@ def find_iso(args):
 
 def configure(extra=()):
     args = ["cmake", "-S", ROOT, "-B", BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo", *extra]
-    return in_vs(*args)
+    return run_tool(*args)
 
 
 def cmd_recomp(args):
     if configure(["-DSTAR_BUILD_RECOMP=ON"]):
         return 1
-    return in_vs("cmake", "--build", BUILD, "--target", "ps2_recomp", "--", "-j", JOBS)
+    return run_tool("cmake", "--build", BUILD, "--target", "ps2_recomp", "--", "-j", JOBS)
 
 
 def sync_tree(src, dst):
@@ -135,11 +141,11 @@ def cmd_configure(args):
 def cmd_build(args):
     if not (BUILD / "build.ninja").exists() and configure():
         return 1
-    return in_vs("cmake", "--build", BUILD, "--target", "star", "--", "-j", JOBS)
+    return run_tool("cmake", "--build", BUILD, "--target", "star", "--", "-j", JOBS)
 
 
 def cmd_boot(args):
-    exe = BIN / "STAR.exe"
+    exe = BIN / ("STAR" + EXE_SUFFIX)
     if not exe.exists():
         print(f"{exe} not built yet")
         return 1
@@ -151,7 +157,7 @@ def cmd_boot(args):
     logs = BIN / "logs"
     logs.mkdir(exist_ok=True)
     log = logs / f"boot_{time.strftime('%Y%m%d-%H%M%S')}.log"
-    print(f"+ STAR.exe --hidden --seconds {seconds}  (log: {log})", flush=True)
+    print(f"+ {exe.name} --hidden --seconds {seconds}  (log: {log})", flush=True)
     with open(log, "w", encoding="utf-8", errors="replace") as out:
         code = subprocess.run([str(exe), "--iso", str(iso), "--hidden", "--seconds", seconds], cwd=BIN,
                               stdout=out, stderr=subprocess.STDOUT).returncode
@@ -184,14 +190,16 @@ def cmd_vu(args):
                 shutil.copy2(image, images / image.name)
                 copied += 1
     print(f"captured files: {copied} new")
-    if configure(["-DSTAR_BUILD_TOOLS=ON"]) or in_vs("cmake", "--build", BUILD, "--target", "vu1_recomp", "--", "-j", JOBS):
+    if configure(["-DSTAR_BUILD_TOOLS=ON"]) or run_tool("cmake", "--build", BUILD, "--target", "vu1_recomp", "--", "-j", JOBS):
         return 1
     staging = BUILD / "vu1_staging"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     env = dict(os.environ)
-    env["PATH"] = str(BIN) + os.pathsep + env.get("PATH", "")   # vu1_recomp links the runtime, which loads SDL3.dll
-    tool = BUILD / "runtime" / "ps2xTest" / "vu1_recomp.exe"
+    env["PATH"] = str(BIN) + os.pathsep + env.get("PATH", "")   # vu1_recomp links the runtime, which loads SDL3
+    if sys.platform == "darwin":
+        env["DYLD_LIBRARY_PATH"] = str(BIN) + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+    tool = BUILD / "runtime" / "ps2xTest" / ("vu1_recomp" + EXE_SUFFIX)
     code = subprocess.run([str(tool), str(images), str(staging)], env=env).returncode
     if code:
         print(f"vu1_recomp failed ({code}); generated/vu1 is left as it was")

@@ -52,8 +52,15 @@ bool Vulkan::LoadVulkanLibrary(Error* error)
 	char* libvulkan_env = getenv("LIBVULKAN_PATH");
 	if (libvulkan_env)
 		s_vulkan_library.Open(libvulkan_env, error);
-	if (!s_vulkan_library.IsOpen() &&
-		!s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("MoltenVK").c_str(), error))
+	if (!s_vulkan_library.IsOpen())
+		s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("MoltenVK").c_str(), error);
+	if (!s_vulkan_library.IsOpen())
+		s_vulkan_library.Open("/opt/homebrew/opt/molten-vk/lib/libMoltenVK.dylib", error);
+	if (!s_vulkan_library.IsOpen())
+		s_vulkan_library.Open("/opt/homebrew/lib/libMoltenVK.dylib", error);
+	if (!s_vulkan_library.IsOpen())
+		s_vulkan_library.Open("/usr/local/opt/molten-vk/lib/libMoltenVK.dylib", error);
+	if (!s_vulkan_library.IsOpen())
 	{
 		return false;
 	}

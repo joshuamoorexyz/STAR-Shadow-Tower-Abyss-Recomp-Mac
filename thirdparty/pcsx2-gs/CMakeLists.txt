@@ -1,6 +1,9 @@
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.21)
     project(pcsx2_gs_standalone LANGUAGES C CXX)
+    if(APPLE)
+        enable_language(OBJC OBJCXX)
+    endif()
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
@@ -32,6 +35,27 @@ target_include_directories(pcsx2_flags INTERFACE
     "${P}/3rdparty/fast_float/include" "${P}/3rdparty/vulkan/include" "${P}/3rdparty/winwil/include"
     "${P}/3rdparty/cpuinfo/include" "${P}/3rdparty/include"
     "${DIRECTX_HEADERS_DIR}/include")
+elseif(APPLE)
+    # macOS (Clang): Vulkan via MoltenVK, presenting into a child NSView with a CAMetalLayer.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(CMAKE_C_VISIBILITY_PRESET hidden)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+    find_package(Threads REQUIRED)
+    target_compile_definitions(pcsx2_flags INTERFACE
+        ENABLE_VULKAN VK_USE_PLATFORM_METAL_EXT PCSX2GS_LIBRARY
+        IMGUI_USER_CONFIG="pcsx2gs_imconfig.h")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        target_compile_definitions(pcsx2_flags INTERFACE _M_X86=1)
+        target_compile_options(pcsx2_flags INTERFACE -msse4.1)
+    endif()
+    target_compile_options(pcsx2_flags INTERFACE -fno-strict-aliasing -w)
+    target_include_directories(pcsx2_flags INTERFACE
+        "${P}" "${P}/pcsx2" "${CMAKE_CURRENT_SOURCE_DIR}/compat"
+        "${P}/3rdparty/fmt/include" "${P}/3rdparty/imgui/include" "${P}/3rdparty/xbyak"
+        "${P}/3rdparty/fast_float/include" "${P}/3rdparty/vulkan/include"
+        "${P}/3rdparty/cpuinfo/include" "${P}/3rdparty/include")
+    target_link_libraries(pcsx2_flags INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 else()
     # Linux (GCC or Clang): Vulkan only, presenting into an X11 window (VK_KHR_xlib_surface). X11_API only turns on
     # the Vulkan device's Xlib surface code (it uses the Xlib headers' types and calls no Xlib function), so nothing
@@ -82,12 +106,25 @@ set(COMMON_SOURCES
     SettingsWrapper.cpp SmallString.cpp StringUtil.cpp TextureDecompress.cpp Timer.cpp WindowInfo.cpp)
 if(WIN32)
     list(APPEND COMMON_SOURCES Windows/WinThreads.cpp Windows/WinHostSys.cpp Windows/WinMisc.cpp)
+elseif(APPLE)
+    list(APPEND COMMON_SOURCES Linux/LnxHostSys.cpp Darwin/DarwinThreads.cpp Darwin/DarwinMisc.cpp CocoaTools.mm)
 else()
     # PCSX2's Linux files (its common/CMakeLists.txt), from the same commit (thirdparty/README.md).
     list(APPEND COMMON_SOURCES Linux/LnxThreads.cpp Linux/LnxHostSys.cpp Linux/LnxMisc.cpp)
 endif()
 list(TRANSFORM COMMON_SOURCES PREPEND "${P}/common/")
 add_library(pcsx2_common STATIC ${COMMON_SOURCES})
+if(APPLE)
+    set_source_files_properties("${P}/common/CocoaTools.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(pcsx2_common PUBLIC
+        "-framework Cocoa"
+        "-framework QuartzCore"
+        "-framework IOKit"
+        "-framework ApplicationServices"
+        "-framework CoreGraphics"
+        "-framework CoreFoundation"
+    )
+endif()
 target_link_libraries(pcsx2_common PRIVATE pcsx2_flags cpuinfo)
 
 # --- GS (pcsx2/CMakeLists.txt: pcsx2GSSources + pcsx2GSSourcesUnshared, single ISA, DX11 + Vulkan; no DX12) ---
@@ -102,11 +139,15 @@ set(GS_SOURCES
     GS/Renderers/HW/GSTextureCache.cpp GS/Renderers/SW/GSTextureCacheSW.cpp
     GS/GSBlock.cpp GS/GSLocalMemoryMultiISA.cpp GS/GSXXH.cpp GS/Renderers/Common/GSVertexTraceFMM.cpp
     GS/Renderers/HW/GSRendererHWMultiISA.cpp GS/Renderers/SW/GSDrawScanline.cpp GS/Renderers/SW/GSRasterizer.cpp
-    GS/Renderers/SW/GSRendererSW.cpp GS/Renderers/SW/GSDrawScanlineCodeGenerator.all.cpp
-    GS/Renderers/SW/GSSetupPrimCodeGenerator.all.cpp GS/Renderers/HW/GSTextureReplacements.cpp
+    GS/Renderers/SW/GSRendererSW.cpp GS/Renderers/HW/GSTextureReplacements.cpp
     GS/Renderers/Vulkan/GSDeviceVK.cpp GS/Renderers/Vulkan/GSTextureVK.cpp GS/Renderers/Vulkan/vk_mem_alloc.cpp
     GS/Renderers/Vulkan/VKBuilders.cpp GS/Renderers/Vulkan/VKLoader.cpp GS/Renderers/Vulkan/VKShaderCache.cpp
     GS/Renderers/Vulkan/VKStreamBuffer.cpp GS/Renderers/Vulkan/VKSwapChain.cpp)
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND GS_SOURCES
+        GS/Renderers/SW/GSDrawScanlineCodeGenerator.all.cpp
+        GS/Renderers/SW/GSSetupPrimCodeGenerator.all.cpp)
+endif()
 if(WIN32)
     list(APPEND GS_SOURCES
         GS/Renderers/DX11/D3D.cpp GS/Renderers/DX11/D3D11ShaderCache.cpp GS/Renderers/DX11/GSDevice11.cpp
@@ -156,9 +197,9 @@ target_link_libraries(pcsx2_gs PUBLIC onecore pathcch dxcompiler delayimp)
 target_link_options(pcsx2_gs INTERFACE /DELAYLOAD:dxcompiler.dll)
 endif()
 
-add_executable(pcsx2_gs_test test/GSTest.cpp)
-target_link_libraries(pcsx2_gs_test PRIVATE pcsx2_flags pcsx2_gs pcsx2_gs_host)
-if(NOT WIN32)
+if(UNIX AND NOT APPLE)
+    add_executable(pcsx2_gs_test test/GSTest.cpp)
+    target_link_libraries(pcsx2_gs_test PRIVATE pcsx2_flags pcsx2_gs pcsx2_gs_host)
     # The test's own window is an X11 top-level window made with Xlib (the test links libX11; the library does not).
     # Bridge.cpp holds the globals the port's GS changes read (draw dump, crunchy, see-through...). The GS is linked in
     # statically here, so the executable's own search path ($ORIGIN) finds libshaderc_shared.so.1 next to it.
@@ -166,6 +207,9 @@ if(NOT WIN32)
     target_sources(pcsx2_gs_test PRIVATE compat/Bridge.cpp)
     target_link_libraries(pcsx2_gs_test PRIVATE X11::X11)
     set_target_properties(pcsx2_gs_test PROPERTIES BUILD_RPATH "$ORIGIN")
+elseif(WIN32)
+    add_executable(pcsx2_gs_test test/GSTest.cpp)
+    target_link_libraries(pcsx2_gs_test PRIVATE pcsx2_flags pcsx2_gs pcsx2_gs_host)
 endif()
 
 # pcsx2gs.dll: the GS behind the C interface of include/pcsx2gs_api.h (phase 2). urban.exe loads it at run time, so
@@ -176,7 +220,22 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set_target_properties(pcsx2gs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     set_target_properties(shaderc_shared PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
-if(NOT WIN32)
+if(APPLE)
+    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        set(PCSX2GS_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    else()
+        set(PCSX2GS_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin")
+    endif()
+    set_target_properties(pcsx2gs shaderc_shared PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${PCSX2GS_OUTPUT_DIR}"
+        BUILD_RPATH "@loader_path"
+        INSTALL_RPATH "@loader_path")
+    find_library(STAR_MOLTENVK_LIB NAMES MoltenVK HINTS /opt/homebrew/opt/molten-vk/lib /opt/homebrew/lib /usr/local/opt/molten-vk/lib /usr/local/lib)
+    if(STAR_MOLTENVK_LIB)
+        add_custom_command(TARGET pcsx2gs POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${STAR_MOLTENVK_LIB}" "$<TARGET_FILE_DIR:pcsx2gs>/libMoltenVK.dylib")
+    endif()
+elseif(NOT WIN32)
     # One folder for the library, libshaderc_shared.so.1 and the tests (a shared library is a LIBRARY output on Linux,
     # a RUNTIME one on Windows): next to GHR in the port's build, the build folder when built on its own.
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

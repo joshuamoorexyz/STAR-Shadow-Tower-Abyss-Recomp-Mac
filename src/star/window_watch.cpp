@@ -119,10 +119,42 @@ namespace star
 
 #else
 
+#include <chrono>
+#include <cstdlib>
+#if defined(__APPLE__)
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+
 namespace star
 {
     void startWindowWatch() {}
-    bool screenRefresh(long long &, long long &) { return false; }
+    bool screenRefresh(long long &periodNs, long long &lastRefreshNs)
+    {
+        static const double madeUpHz = []
+        { const char *v = std::getenv("STAR_REFRESH_HZ"); return v && *v ? std::atof(v) : 0.0; }();
+        static const long long epoch =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (madeUpHz >= 10.0)
+        {
+            periodNs = static_cast<long long>(1e9 / madeUpHz);
+            lastRefreshNs = epoch;
+            return true;
+        }
+#if defined(__APPLE__)
+        if (CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID()))
+        {
+            const double hz = CGDisplayModeGetRefreshRate(mode);
+            CGDisplayModeRelease(mode);
+            if (hz >= 10.0 && hz <= 1000.0)
+            {
+                periodNs = static_cast<long long>(1e9 / hz);
+                lastRefreshNs = epoch;
+                return true;
+            }
+        }
+#endif
+        return false;
+    }
     void enableFineTimers() {}
 }
 

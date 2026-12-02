@@ -45,8 +45,10 @@ extern "C" __declspec(dllimport) int __stdcall TerminateProcess(void *process, u
 #endif
 #include "raylib.h"
 
-#include <xmmintrin.h>
-#include <pmmintrin.h>
+#include "runtime/ps2_host_simd.h"
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -111,15 +113,32 @@ namespace
     // variable is already set (a launcher or a test wins over the file).
     fs::path g_settingsFile; // where findSettingsFile found the settings (the launcher and the F2 menu write there)
 
-    void findSettingsFile(const fs::path &exeDir)
+    void findSettingsFile(const fs::path &exeDir, const fs::path &dataDir)
     {
         std::error_code error;
         g_settingsFile.clear();
-        for (const fs::path &candidate : {exeDir / "STAR settings.ini", exeDir.parent_path().parent_path() / "STAR settings.ini"})
-            if (g_settingsFile.empty() && fs::exists(candidate, error))
-                g_settingsFile = candidate;
-        if (g_settingsFile.empty())
-            g_settingsFile = exeDir / "STAR settings.ini"; // none yet: the launcher's or the menu's first change makes it
+        if (dataDir != exeDir)
+        {
+            const fs::path userSettings = dataDir / "STAR settings.ini";
+            if (!fs::exists(userSettings, error))
+            {
+                for (const fs::path &seed : {exeDir / "STAR settings.ini", exeDir.parent_path() / "Resources" / "STAR settings.ini"})
+                    if (fs::exists(seed, error))
+                    {
+                        fs::copy_file(seed, userSettings, fs::copy_options::skip_existing, error);
+                        break;
+                    }
+            }
+            g_settingsFile = userSettings;
+        }
+        else
+        {
+            for (const fs::path &candidate : {exeDir / "STAR settings.ini", exeDir.parent_path().parent_path() / "STAR settings.ini"})
+                if (g_settingsFile.empty() && fs::exists(candidate, error))
+                    g_settingsFile = candidate;
+            if (g_settingsFile.empty())
+                g_settingsFile = exeDir / "STAR settings.ini"; // none yet: the launcher's or the menu's first change makes it
+        }
         // STAR_SETTINGS=<file> (tests): another settings file, so that a test never reads or writes the player's
         if (const char *other = std::getenv("STAR_SETTINGS"); other && *other)
             g_settingsFile = other;
@@ -404,9 +423,7 @@ namespace
     // The EE's float behaviour on the game thread: round toward zero, denormals flushed (as GHR does at boot).
     void bootEntryWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        _MM_SET_ROUNDING_MODE(_MM_ROUND_TOWARD_ZERO);
-        _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-        _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+        ps2x::fpu::setPs2Mode();
         say("game thread started: EE FPU mode set (round toward zero, denormals flushed)");
         g_gameContext.store(ctx, std::memory_order_release);
         g_originalEntry(rdram, ctx, runtime);
@@ -546,10 +563,41 @@ namespace
 
 int main(int argc, char *argv[])
 {
-    // STAR 2026-11-23: F5 saves a state and F9 loads it (the runtime's quick slot), next to the program.
+    fs::path exePath = fs::absolute(fs::path(argv[0]));
+#if defined(__APPLE__)
+    {
+        uint32_t pathSize = 0;
+        _NSGetExecutablePath(nullptr, &pathSize);
+        std::string buf(pathSize ? pathSize : 1024u, '\0');
+        if (pathSize > 0 && _NSGetExecutablePath(buf.data(), &pathSize) == 0)
+        {
+            std::error_code exeEc;
+            const fs::path canonical = fs::weakly_canonical(fs::path(buf.c_str()), exeEc);
+            exePath = exeEc ? fs::path(buf.c_str()) : canonical;
+        }
+    }
+#endif
+    const fs::path exeDir = exePath.parent_path();
+    fs::path dataDir = exeDir;
+#if defined(__APPLE__)
+    // Inside a .app bundle (Contents/MacOS/STAR), store writable saves, states, settings, logs, and caches
+    // in ~/Library/Application Support/STAR rather than mutating the application bundle.
+    if (exeDir.filename() == "MacOS" && exeDir.parent_path().filename() == "Contents")
+    {
+        if (const char *home = std::getenv("HOME"); home && *home)
+        {
+            dataDir = fs::path(home) / "Library" / "Application Support" / "STAR";
+            std::error_code dataEc;
+            fs::create_directories(dataDir, dataEc);
+            setDefaultEnv("KAMITE_HOME", dataDir.string().c_str());
+        }
+    }
+#endif
+
+    // STAR 2026-11-23: F5 saves a state and F9 loads it (the runtime's quick slot).
     {
         std::error_code stateError;
-        const fs::path stateDir = fs::absolute(fs::path(argv[0]), stateError).parent_path() / "states";
+        const fs::path stateDir = dataDir / "states";
         fs::create_directories(stateDir, stateError);
         ps2x::savestate::setQuickSlotPath(stateDir / "quick.state");
     }
@@ -574,7 +622,6 @@ int main(int argc, char *argv[])
             return kExitInitFailed;
         }
     }
-    const fs::path exeDir = fs::absolute(fs::path(argv[0])).parent_path();
     if (!iso.empty())
     {
         std::error_code isoError;
@@ -585,13 +632,13 @@ int main(int argc, char *argv[])
     // (after an update: the version before is still closing; its log and its files are let go first)
     if (!updatedFrom.empty())
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    star::startPlayLog(exeDir);
-    star::update::cleanUp(exeDir); // what an update left behind (nothing to do when there was none)
+    star::startPlayLog(dataDir);
+    star::update::cleanUp(dataDir); // what an update left behind (nothing to do when there was none)
     if (!updatedFrom.empty())
         say("updated from version " + updatedFrom + " to " + star::kVersion);
     SetTraceLogCallback(&raylibLog);
-    const fs::path cacheDir = exeDir / "cache";
-    findSettingsFile(exeDir);
+    const fs::path cacheDir = dataDir / "cache";
+    findSettingsFile(exeDir, dataDir);
 #if defined(STAR_HAS_LAUNCHER)
     // STAR 2026-11-26: without --iso, the launcher first (star/launcher.cpp): the disc image, the presets, every option.
     if (iso.empty() && !hidden)
@@ -609,6 +656,12 @@ int main(int argc, char *argv[])
         context.title = kTitle;
         context.settingsFile = g_settingsFile;
         context.resources = exeDir / "resources";
+        {
+            std::error_code resEc;
+            const fs::path bundleResources = exeDir.parent_path() / "Resources" / "resources";
+            if (!fs::exists(context.resources, resEc) && fs::exists(bundleResources, resEc))
+                context.resources = bundleResources;
+        }
         context.program = exeDir;
         context.version = star::kVersion;
         context.updatedFrom = updatedFrom;
@@ -622,7 +675,11 @@ int main(int argc, char *argv[])
         if (chosen == star::launcher::Result::Restart)
         {
             // an update is in place: the new version is started, and this one ends
+#if defined(_WIN32)
             const bool started = star::update::startProgram(exeDir / "STAR.exe", std::string("--updated ") + star::kVersion);
+#else
+            const bool started = star::update::startProgram(exeDir / "STAR", std::string("--updated ") + star::kVersion);
+#endif
             say(started ? "the new version is started" : "the new version is in place but could not be started: start STAR again");
             std::fflush(nullptr);
             return kExitOk;
@@ -678,7 +735,7 @@ int main(int argc, char *argv[])
     paths.elfDirectory = cacheDir;
     paths.hostRoot = cacheDir;
     paths.cdRoot = cacheDir;
-    paths.mcRoot = exeDir / "memcards" / "mc0";
+    paths.mcRoot = dataDir / "memcards" / "mc0";
     paths.cdImage = fs::absolute(iso);
     {
         std::error_code error;
@@ -689,7 +746,7 @@ int main(int argc, char *argv[])
         // STAR 2026-11-23: a hidden (test) run plays on a copy of the memory cards, made anew each time, so that a
         // scripted run that wanders into the save or load screens can never touch the player's saves.
         std::error_code error;
-        const fs::path real = exeDir / "memcards", test = exeDir / "memcards_test";
+        const fs::path real = dataDir / "memcards", test = dataDir / "memcards_test";
         fs::create_directories(test / "mc0", error);
         for (const char *card : {"Mcd001.ps2", "Mcd002.ps2"})
             if (fs::exists(real / card, error))

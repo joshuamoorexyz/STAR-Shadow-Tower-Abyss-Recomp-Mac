@@ -811,8 +811,8 @@ namespace
 }
 
 void ps2xHostVsyncSetWindow(void *window) noexcept; // Kernel/host_vsync.cpp
-// Kernel/host_window_win32.cpp; Linux: Kernel/host_keep_awake_linux.cpp (runtime/keep_awake.h). Issue #12.
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+// Kernel/host_window_win32.cpp; Linux: Kernel/host_keep_awake_linux.cpp; macOS: Kernel/host_keep_awake_macos.cpp. Issue #12.
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
 void ps2xHostKeepDisplayAwake() noexcept;
 #endif
 #if defined(_WIN32)
@@ -1498,7 +1498,7 @@ void ps2_host_display::openHostWindow(const char *title)
     }
     else if (!showWhenShaped)
         SetWindowTitle(title);
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__)
     ps2xHostKeepDisplayAwake(); // the screen timeout ignores controllers (issue #12)
 #endif
     // Window size (PS2X_WINDOW_SIZE): "auto" (default) = the internal resolution's height (448 x PS2X_GS_SCALE, at most
@@ -3656,8 +3656,8 @@ void PS2Runtime::run()
     ps2_host_input::setFieldCounter(&m_memory.gs().vsyncTick);
     ps2_host_input::sample();
 
-    std::thread gameThread([&]()
-                           {
+    auto runGameThread = [&]()
+    {
         ThreadNaming::SetCurrentThreadName("GameThread");
         ThreadPriority::RaiseCurrentThread(ThreadPriority::Level::Highest);
         try
@@ -3676,7 +3676,30 @@ void PS2Runtime::run()
         {
             std::cerr << "Error during program execution: unknown exception" << std::endl;
         }
-        gameThreadFinished.store(true, std::memory_order_release); });
+        gameThreadFinished.store(true, std::memory_order_release);
+    };
+#if defined(__APPLE__)
+    // macOS std::thread defaults to a 512 KB stack, which is too small for deep recompiled EE call chains.
+    pthread_t gamePthread{};
+    bool gameThreadStarted = false;
+    {
+        using Fn = decltype(runGameThread);
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 16u * 1024u * 1024u);
+        auto entry = [](void *arg) -> void *
+        {
+            (*static_cast<Fn *>(arg))();
+            return nullptr;
+        };
+        gameThreadStarted = pthread_create(&gamePthread, &attr, entry, &runGameThread) == 0;
+        pthread_attr_destroy(&attr);
+    }
+    if (!gameThreadStarted)
+        gameThreadFinished.store(true, std::memory_order_release);
+#else
+    std::thread gameThread(runGameThread);
+#endif
 
     ThreadPriority::RaiseCurrentThread(ThreadPriority::Level::AboveNormal);
     uint64_t tick = 0;
@@ -4092,10 +4115,15 @@ void PS2Runtime::run()
 
     // Window closed or run stopped: the Controls screen closes and unsaved edits are written (main ends in _Exit).
     requestStop();
+#if defined(__APPLE__)
+    if (gameThreadStarted)
+        pthread_join(gamePthread, nullptr);
+#else
     if (gameThread.joinable())
     {
         gameThread.join();
     }
+#endif
 
     if (m_debugUiInitialized && m_debugUiShutdownCallback)
     {

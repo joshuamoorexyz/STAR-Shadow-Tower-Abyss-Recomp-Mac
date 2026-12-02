@@ -10,8 +10,7 @@
 
 #include <fstream>
 
-// Comment to disable all dynamic code generation.
-#define ENABLE_JIT_RASTERIZER
+// ENABLE_JIT_RASTERIZER is defined in GSDrawScanline.h on architectures with codegen.
 
 #if MULTI_ISA_COMPILE_ONCE
 // Lack of a better home
@@ -27,16 +26,22 @@ static __forceinline const GSScanlineGlobalData& GlobalFromLocal(const GSScanlin
 }
 
 GSDrawScanline::GSDrawScanline()
+#ifdef ENABLE_JIT_RASTERIZER
 	: m_sp_map("GSSetupPrim")
 	, m_ds_map("GSDrawScanline")
+#endif
 {
+#ifdef ENABLE_JIT_RASTERIZER
 	GSCodeReserve::ResetMemory();
+#endif
 }
 
 GSDrawScanline::~GSDrawScanline()
 {
+#ifdef ENABLE_JIT_RASTERIZER
 	if (const size_t used = GSCodeReserve::GetMemoryUsed(); used > 0)
 		DevCon.WriteLn("SW JIT generated %zu bytes of code", used);
+#endif
 }
 
 bool GSDrawScanline::ShouldUseCDrawScanline(u64 key)
@@ -115,10 +120,12 @@ void GSDrawScanline::BeginDraw(const GSRasterizerData& data, GSScanlineLocalData
 
 void GSDrawScanline::ResetCodeCache()
 {
+#ifdef ENABLE_JIT_RASTERIZER
 	Console.Warning("GS Software JIT cache overflow, resetting.");
 	m_sp_map.Clear();
 	m_ds_map.Clear();
 	GSCodeReserve::ResetMemory();
+#endif
 }
 
 bool GSDrawScanline::SetupDraw(GSRasterizerData& data)
@@ -176,12 +183,16 @@ bool GSDrawScanline::SetupDraw(GSRasterizerData& data)
 
 void GSDrawScanline::UpdateDrawStats(u64 frame, u64 ticks, int actual, int total, int prims)
 {
+#ifdef ENABLE_JIT_RASTERIZER
 	m_ds_map.UpdateStats(frame, ticks, actual, total, prims);
+#endif
 }
 
 void GSDrawScanline::PrintStats()
 {
+#ifdef ENABLE_JIT_RASTERIZER
 	m_ds_map.PrintStats();
+#endif
 }
 
 #if _M_SSE >= 0x501

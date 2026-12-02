@@ -27,7 +27,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#if !defined(__aarch64__) && !defined(_M_ARM64)
 #include <xmmintrin.h>
+#endif
 
 // The C interface's functions: the DLL's exports on Windows; on Linux the only symbols libpcsx2gs.so exports (the rest
 // is compiled with hidden visibility).
@@ -68,9 +70,24 @@ namespace
     // top bit as 0 (every green >= 128 picked the palette's dark end: the splotches, Nov 1). Every entry sets it.
     struct HostFpuMode
     {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        uint64_t saved;
+        HostFpuMode()
+        {
+            __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved));
+            // Normal IEEE mode: round to nearest (RMode=00), no flush-to-zero (FZ=0).
+            const uint64_t normal = saved & ~((0x3ull << 22) | (1ull << 24));
+            __asm__ __volatile__("msr fpcr, %0" : : "r"(normal));
+        }
+        ~HostFpuMode()
+        {
+            __asm__ __volatile__("msr fpcr, %0" : : "r"(saved));
+        }
+#else
         unsigned saved;
         HostFpuMode() : saved(_mm_getcsr()) { _mm_setcsr(0x1F80u); }
         ~HostFpuMode() { _mm_setcsr(saved); }
+#endif
         HostFpuMode(const HostFpuMode &) = delete;
         HostFpuMode &operator=(const HostFpuMode &) = delete;
     };
@@ -478,6 +495,9 @@ namespace
         g_window = {};
 #ifdef _WIN32
         g_window.type = WindowInfo::Type::Win32;
+#elif defined(__APPLE__)
+        // hwnd is a child NSView* (with a CAMetalLayer) owned by the host window.
+        g_window.type = WindowInfo::Type::MacOS;
 #else
         // hwnd is an X11 window id, of the connection pcsx2gs_set_display gave (VK_KHR_xlib_surface needs both).
         if (!g_x11Display)

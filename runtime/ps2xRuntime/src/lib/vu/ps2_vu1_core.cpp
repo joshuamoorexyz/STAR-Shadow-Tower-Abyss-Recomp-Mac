@@ -1755,10 +1755,10 @@ bool VU1InterpreterAccess::runLoopWith(VU1Interpreter &vu, uint8_t *vuCode, uint
     vu.m_activeGs = &gs;
     vu.m_activeMemory = memory;
 
-    const unsigned previousCsr = _mm_getcsr();
+    const unsigned previousCsr = ps2x::fpu::getCsr();
     const bool changeRounding = (previousCsr & 0x6000u) != 0x6000u;
     if (changeRounding)
-        _mm_setcsr(previousCsr | 0x6000u);
+        ps2x::fpu::setCsr(previousCsr | 0x6000u);
     const uint64_t budgetEnd = vu.m_cycle + maxCycles;
     bool programEnded = false;
     const Vu1RunArgs compiledArgs{vuData, dataSize, &gs, memory, codeSize, budgetEnd};
@@ -1820,7 +1820,7 @@ bool VU1InterpreterAccess::runLoopWith(VU1Interpreter &vu, uint8_t *vuCode, uint
         t_vu1BudgetHit = !programEnded && !vu.m_stopRequested && vu.m_cycle >= budgetEnd;
     vu.m_state.cycles = vu.m_cycle;
     if (changeRounding)
-        _mm_setcsr((_mm_getcsr() & ~0x6000u) | (previousCsr & 0x6000u));
+        ps2x::fpu::setCsr((ps2x::fpu::getCsr() & ~0x6000u) | (previousCsr & 0x6000u));
     return programEnded;
 }
 

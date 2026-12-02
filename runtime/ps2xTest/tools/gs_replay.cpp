@@ -17,7 +17,7 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <xmmintrin.h>
+#include "runtime/ps2_host_simd.h"
 
 namespace GSRaster
 {
@@ -435,11 +435,11 @@ namespace
     int checkLround()
     {
         const unsigned modes[] = {0x1F80u, 0xFFC0u, 0x7F80u};
-        const unsigned saved = _mm_getcsr();
+        const unsigned saved = ps2x::fpu::getCsr();
         int failures = 0;
         for (unsigned mode : modes)
         {
-            _mm_setcsr(mode);
+            ps2x::fpu::setCsr(mode);
             uint64_t checked = 0u;
             for (uint32_t bits = 0u;; ++bits)
             {
@@ -460,7 +460,7 @@ namespace
             }
             std::printf("mode %x: %llu floats checked\n", mode, static_cast<unsigned long long>(checked));
         }
-        _mm_setcsr(saved);
+        ps2x::fpu::setCsr(saved);
         std::printf("%s\n", failures ? "LROUND MISMATCH" : "lround equivalent");
         return failures ? 1 : 0;
     }
@@ -488,7 +488,7 @@ namespace
             std::cerr << "not an exported GS dump\n";
             return 2;
         }
-        _mm_setcsr(0xFFC0u);
+        ps2x::fpu::setCsr(0xFFC0u);
         std::vector<uint8_t> vram(data.begin() + 8, data.begin() + 8 + vramSize);
         auto owned = makeBackend(backendName);
         if (!owned)
@@ -599,7 +599,7 @@ int main(int argc, char **argv)
     }
     const std::string path = argv[1];
     if (const char *csr = std::getenv("GS_REPLAY_MXCSR"))
-        _mm_setcsr(static_cast<unsigned>(std::strtoul(csr, nullptr, 16)));
+        ps2x::fpu::setCsr(static_cast<unsigned>(std::strtoul(csr, nullptr, 16)));
     std::string backendName = "cpu";
     int repeat = 1;
     bool compare = true;
